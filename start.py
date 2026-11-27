@@ -266,6 +266,10 @@ def build_parser():
     parser.add_argument("--models", default=None, metavar="FOLDER",
                         help="reuse already trained models: the OUTPUT FOLDER of an earlier run (it "
                              "holds training/n<N>/run); sizes that are not found there are trained")
+    parser.add_argument("--uni-checkpoint", default=None, metavar="FOLDER",
+                        help="use ONE size-independent GNN for every N instead of one trained model per N: "
+                             "the folder that holds its best.pt (made by python -m ssn_hops.train_uni); "
+                             "nothing is trained")
     return parser
 
 
@@ -301,6 +305,8 @@ def check_combinations(args, parser):
     if args.quick and args.models is not None:
         parser.error("--models is for the full run (a quick run has N = 132 only); do not combine it "
                      "with --quick")
+    if args.uni_checkpoint is not None and (args.models is not None or args.skip_main):
+        parser.error("--uni-checkpoint replaces the per-N models: do not combine it with --models or --skip-main")
 
 
 # ---------------------------------------------------------------- revision and config
@@ -1064,6 +1070,16 @@ def run_main(args, base, revision, origin, py, out_root, stamp, effective, shown
         plan = dict(plan)
         plan["models"] = str(write_config(models_map, stamp, "models"))
         config["plan"] = plan
+    if args.uni_checkpoint is not None:
+        folder = Path(args.uni_checkpoint).resolve()
+        if not (folder / "best.pt").is_file():
+            raise StartError(EXIT_USAGE, "--uni-checkpoint: no best.pt in " + str(folder))
+        plan = base.get("plan")
+        plan = dict(plan) if isinstance(plan, dict) else {}
+        plan["glr_model"] = "uni"
+        plan["uni_checkpoint"] = str(folder)
+        config["plan"] = plan
+        say("model          : ONE size-independent GNN for every N: " + str(folder))
     config_path = write_config(config, stamp)
     print_banner(args, shown_stages, out_root, revision, origin, config_path, py, suite, models_lines)
     code = launch_run_all(py, config_path, args)

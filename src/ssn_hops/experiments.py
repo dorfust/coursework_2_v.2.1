@@ -15,7 +15,11 @@ from .experiment_io import (PLAN_SCHEMA, NATIVE_PLAN_SCHEMA, NATIVE_POLICY_NAME,
                             ENUM_POLICY_NAME, digest, enum_options, execution_guard, inside, job,
                             load_plan, native_options, native_transport_check, read,
                             revision, source_hashes, write)
+from .policies import GLR_MODES
 from .sim_config import from_sim_dict
+
+# GLR decision rule used by new plans (see policies.GLR_MODES); "legacy" reproduces the earlier runs.
+DEFAULT_GLR_MODE = "h5a"
 
 # Order matters: POLICIES[1:] (all but GLR) is the set used for baselines_only, and check_scoped_plan in
 # experiment_io.py ranks policies by this order. TBR_enumeration and the native policy are not members;
@@ -302,7 +306,8 @@ def resolve_plan_inputs(suite, core, sim, root, models, baselines_only, native=N
     return training, list(scenarios.values())
 
 
-def plan_commands(root, training, scenarios, policies, checkout_revision, native=None, enum=None):
+def plan_commands(root, training, scenarios, policies, checkout_revision, native=None, enum=None,
+                  glr_mode=DEFAULT_GLR_MODE, glr_model="per_n"):
     """Construct exact argv without execution; mutates only resolved training steps.
 
     A scenario carrying ``policies`` (T057-S01, policy_scope plans only) gets cells for exactly that
@@ -338,7 +343,10 @@ def plan_commands(root, training, scenarios, policies, checkout_revision, native
                 "--trace", str(root / scenario["trace_path"]), "--policy", policy,
                 "--out", str(root / relative_out), "--revision", checkout_revision]
             if policy == "GLR":
-                command.extend(["--checkpoint-run", training[str(scenario["config"]["orbit"]["n"])]["run"]])
+                command.extend(["--checkpoint-run", training[str(scenario["config"]["orbit"]["n"])]["run"],
+                                "--glr-mode", glr_mode])
+                if glr_model != "per_n":
+                    command.extend(["--glr-model", glr_model])
             if policy == NATIVE_POLICY_NAME:
                 command.extend(["--tbr-max-nodes", str(native["max_nodes"]),
                                 "--tbr-max-expansions", str(native["max_expansions"])])
@@ -353,8 +361,18 @@ def plan_commands(root, training, scenarios, policies, checkout_revision, native
 def make_plan(suite_path, output, checkout_revision, models=None, baselines_only=False, *,
               include_native_tbr=False, tbr_max_nodes=None, tbr_max_expansions=None,
               include_tbr_enumeration=False, enum_max_call_expansions=None,
-              enum_max_cell_expansions=None):
+              enum_max_cell_expansions=None, glr_mode=DEFAULT_GLR_MODE, glr_model="per_n",
+              uni_checkpoint=None):
     """Write configurations/commands ONLY; no imports of torch or simulator.
+
+    glr_model "uni" plans ONE size-independent GNN (model_uni.py; uni_checkpoint = folder holding its best.pt)
+    for every N instead of one trained model per N: no training step is planned, every size points to the same
+    checkpoint, body['glr_model'] is 'uni' and every GLR cell gets --glr-model uni. It is not combined with
+    --models, baselines_only or the native plan.
+
+    glr_mode selects the GLR decision rule (policies.GLR_MODES; default h5a, "legacy" = the original
+    banned-visited rule). It is stored in body['glr_mode'] and passed as --glr-mode to every GLR cell.
+    The native plan schema is frozen, so a native plan only accepts the default.
 
     The five legacy positional arguments retain their meaning. New options are
     keyword-only, native-only safety controls, NOT recovered author settings.
@@ -368,6 +386,19 @@ def make_plan(suite_path, output, checkout_revision, models=None, baselines_only
     """
     native = native_options(include_native_tbr, tbr_max_nodes, tbr_max_expansions)
     enum = enum_options(include_tbr_enumeration, enum_max_call_expansions, enum_max_cell_expansions)
+    if glr_mode not in GLR_MODES:
+        raise ValueError("unknown glr_mode; supported: " + ", ".join(GLR_MODES))
+    if native is not None and glr_mode != DEFAULT_GLR_MODE:
+        raise ValueError("native plans (frozen schema) support only the default glr_mode")
+    if glr_model not in ("per_n", "uni"):
+        raise ValueError("glr_model must be 'per_n' or 'uni'")
+    if glr_model == "uni":
+        if native is not None or baselines_only or models:
+            raise ValueError("glr_model 'uni' cannot be combined with the native plan, baselines_only or models")
+        if not uni_checkpoint or not (Path(uni_checkpoint) / "best.pt").is_file():
+            raise ValueError("glr_model 'uni' needs uni_checkpoint: a folder that holds best.pt")
+    elif uni_checkpoint:
+        raise ValueError("uni_checkpoint needs glr_model 'uni'")
     if native is not None and enum is not None:
         raise ValueError("include_native_tbr and include_tbr_enumeration cannot be planned together")
     checkout_revision = revision(checkout_revision)
@@ -395,7 +426,26 @@ def make_plan(suite_path, output, checkout_revision, models=None, baselines_only
         # POLICIES + (TBR_enumeration,).
         declared = {policy for scenario in scenarios for policy in scenario["policies"]}
         policies = [policy for policy in POLICIES + (ENUM_POLICY_NAME,) if policy in declared]
-    commands, cells = plan_commands(root, training, scenarios, policies, checkout_revision, native, enum)
+    uni_record = None
+    if glr_model == "uni":
+        from .model_uni import check_uni_compatibility, load_uni_checkpoint, uni_identity
+        uni_dir = str(Path(uni_checkpoint).resolve())
+        _, uni_meta = load_uni_checkpoint(Path(uni_dir) / "best.pt")
+        for scenario in scenarios:
+            check_uni_compatibility(uni_meta, from_sim_dict(scenario["config"]))
+        uni_record = uni_identity(uni_dir)
+        for item in training.values():
+            item["supplied"] = True
+            item["run"] = uni_dir
+            item["feature_spec"] = uni_record["feature_spec"]
+    commands, cells = plan_commands(root, training, scenarios, policies, checkout_revision, native, enum,
+                                    glr_mode, glr_model)
+    if glr_model == "uni":
+        # nothing is trained for the universal model: only the trace steps stay in the offline list, and the
+        # per-size data/train/evaluate steps (which train_suite would skip anyway) are removed
+        commands = [c for c in commands if c["id"].startswith("trace-")]
+        for item in training.values():
+            item["steps"] = []
     body = {"suite": suite, "revision": checkout_revision, "root": str(root), "contract": CONTRACT,
             "feature_contract": FEATURE_CONTRACT,
             "mode": "baselines_only" if baselines_only else "with_trained_GLR",
@@ -407,6 +457,11 @@ def make_plan(suite_path, output, checkout_revision, models=None, baselines_only
         body["resolved_templates"] = {"core": core.to_dict(), "simulation": sim.to_dict()}
     if enum is not None:
         body["tbr_enumeration"] = enum
+    if native is None:
+        body["glr_mode"] = glr_mode
+        if glr_model == "uni":
+            body["glr_model"] = "uni"
+            body["uni_model"] = uni_record
     # Under the new plan root (root.mkdir with exist_ok=False) this writes configs/training-n<N>.json per N,
     # configs/<scenario id>.json per scenario and plan.json (schema, body, sha256 = content_hash(body)).
     # Commands and body["root"] hold absolute paths, so the plan folder is tied to this location:
@@ -458,6 +513,16 @@ def preflight_models(plan):
     body = plan["body"]
     if "GLR" not in body["policies"]:
         return {}
+    if body.get("glr_model", "per_n") == "uni":
+        # One checkpoint serves every size: it is loaded and compared once, then recorded under every N.
+        from .model_uni import check_uni_compatibility, load_uni_checkpoint, uni_identity
+        record = uni_identity(body["uni_model"]["run"])
+        if record != body["uni_model"]:
+            raise ValueError("universal checkpoint differs from the planned one")
+        _, meta = load_uni_checkpoint(Path(record["run"]) / "best.pt")
+        for scenario in body["scenarios"]:
+            check_uni_compatibility(meta, from_sim_dict(scenario["config"]))
+        return {n: {key: value for key, value in record.items() if key != "train_sizes"} for n in body["models"]}
     # Validate ALL required trained models before any costly simulation.
     from .training import load_trained_model
     records = {}
@@ -579,6 +644,12 @@ def parser():
                           help="native ONLY; independent safety bound (default 12)")
     planning.add_argument("--tbr-max-expansions", type=positive_cli_budget, default=None,
                           help="native ONLY; independent safety bound (default 100000)")
+    planning.add_argument("--glr-model", choices=("per_n", "uni"), default="per_n",
+                          help="per_n = one trained GLR model per N (default); uni = ONE size-independent GNN")
+    planning.add_argument("--uni-checkpoint", default=None,
+                          help="with --glr-model uni: folder that holds the universal checkpoint best.pt")
+    planning.add_argument("--glr-mode", choices=tuple(GLR_MODES), default=DEFAULT_GLR_MODE,
+                          help="GLR decision rule (default h5a; legacy = original banned-visited rule)")
     planning.add_argument("--include-tbr-enumeration", action="store_true",
                           help="opt-in: add the TBR_enumeration policy (iterative-deepening full enumeration)")
     planning.add_argument("--enum-max-call-expansions", type=positive_cli_budget, default=None,
@@ -621,7 +692,9 @@ def main(argv=None):
                            tbr_max_nodes=args.tbr_max_nodes, tbr_max_expansions=args.tbr_max_expansions,
                            include_tbr_enumeration=args.include_tbr_enumeration,
                            enum_max_call_expansions=args.enum_max_call_expansions,
-                           enum_max_cell_expansions=args.enum_max_cell_expansions)
+                           enum_max_cell_expansions=args.enum_max_cell_expansions,
+                           glr_mode=args.glr_mode, glr_model=args.glr_model,
+                           uni_checkpoint=args.uni_checkpoint)
     elif args.command == "train":
         result = train_suite(load_plan(args.plan), args.revision)
     elif args.command == "execute":

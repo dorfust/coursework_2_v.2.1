@@ -97,7 +97,8 @@ SECTION_DEFAULTS = {
     "plan": {"models": None, "baselines_only": False, "include_native_tbr": False,
              "tbr_max_nodes": None, "tbr_max_expansions": None,
              "include_tbr_enumeration": False, "enum_max_call_expansions": None,
-             "enum_max_cell_expansions": None},
+             "enum_max_cell_expansions": None, "glr_mode": "h5a",
+             "glr_model": "per_n", "uni_checkpoint": None},
     "aggregate": {"allow_partial": False, "reference": "TBR_style_hop_oracle"},
     "plot": {"allow_partial": False},
     "run": {"progress_interval_s": 60},
@@ -157,6 +158,7 @@ class Paths:
     plots: Path
     suite: Path
     models: object  # Path or None
+    uni_checkpoint: object = None  # Path or None: folder with best.pt of the size-independent GNN
 
 
 class Console:
@@ -306,6 +308,20 @@ def check_budget(value, label):
     return value
 
 
+def check_glr_mode(value, label):
+    """Return the GLR decision-rule name (policies.GLR_MODES)."""
+    if value not in ("h5a", "legacy"):
+        raise ConfigError(label + " must be 'h5a' (default) or 'legacy' (original banned-visited rule)")
+    return value
+
+
+def check_glr_model(value, label):
+    """Return the GLR model kind: 'per_n' (one trained model per N) or 'uni' (one size-independent GNN)."""
+    if value not in ("per_n", "uni"):
+        raise ConfigError(label + " must be 'per_n' (default) or 'uni' (one GNN for every N)")
+    return value
+
+
 def check_interval(value, label):
     """Return a finite non-negative number as float."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -384,6 +400,9 @@ def normalize_config(raw):
             "include_tbr_enumeration": check_flag(plan["include_tbr_enumeration"], "plan.include_tbr_enumeration"),
             "enum_max_call_expansions": check_budget(plan["enum_max_call_expansions"], "plan.enum_max_call_expansions"),
             "enum_max_cell_expansions": check_budget(plan["enum_max_cell_expansions"], "plan.enum_max_cell_expansions"),
+            "glr_mode": check_glr_mode(plan["glr_mode"], "plan.glr_mode"),
+            "glr_model": check_glr_model(plan["glr_model"], "plan.glr_model"),
+            "uni_checkpoint": check_text(plan["uni_checkpoint"], "plan.uni_checkpoint", allow_none=True),
         },
         "aggregate": {"allow_partial": check_flag(aggregate["allow_partial"], "aggregate.allow_partial"),
                       "reference": reference},
@@ -437,6 +456,14 @@ def check_semantics(cfg, stages):
     if plan["include_tbr_enumeration"] and plan["include_native_tbr"]:
         raise ConfigError("plan.include_tbr_enumeration is refused together with plan.include_native_tbr "
                           "(make_plan does not plan both)")
+    if plan["glr_model"] == "uni":
+        if plan["uni_checkpoint"] is None:
+            raise ConfigError("plan.glr_model 'uni' needs plan.uni_checkpoint: the folder that holds best.pt")
+        if plan["baselines_only"] or plan["models"] is not None or plan["include_native_tbr"]:
+            raise ConfigError("plan.glr_model 'uni' cannot be combined with plan.baselines_only, plan.models "
+                              "or plan.include_native_tbr")
+    elif plan["uni_checkpoint"] is not None:
+        raise ConfigError("plan.uni_checkpoint needs plan.glr_model: 'uni'")
     if "aggregate" in stages:
         if plan["baselines_only"] and reference == "GLR":
             raise ConfigError("aggregate.reference GLR is impossible with plan.baselines_only: true "
@@ -483,10 +510,12 @@ def derive_paths(cfg):
     """Compute every absolute path used by the stage commands."""
     out = resolve_under_root(cfg["output_root"])
     models = cfg["plan"]["models"]
+    uni = cfg["plan"]["uni_checkpoint"]
     return Paths(out=out, plan_dir=out / "plan", plan_json=out / "plan" / "plan.json",
                  summary=out / "summary.json", plots=out / "plots",
                  suite=resolve_under_root(cfg["suite"]),
-                 models=resolve_under_root(models) if models else None)
+                 models=resolve_under_root(models) if models else None,
+                 uni_checkpoint=resolve_under_root(uni) if uni else None)
 
 
 # ---------------------------------------------------------------- commands
@@ -521,6 +550,10 @@ def stage_args(stage, cfg, paths):
             argv += ["--enum-max-call-expansions", str(plan["enum_max_call_expansions"])]
         if plan["enum_max_cell_expansions"] is not None:
             argv += ["--enum-max-cell-expansions", str(plan["enum_max_cell_expansions"])]
+        if plan["glr_mode"] != "h5a":
+            argv += ["--glr-mode", plan["glr_mode"]]
+        if plan["glr_model"] == "uni":
+            argv += ["--glr-model", "uni", "--uni-checkpoint", str(resolve_under_root(plan["uni_checkpoint"]))]
         return argv
     if stage in ("train", "execute"):
         return [stage, "--plan", str(paths.plan_json), "--revision", revision]
@@ -656,6 +689,8 @@ def synced_folder(path):
 def preflight_inputs(stages, paths, suite_result, errors):
     """Existing/missing files for the requested stages."""
     suite, problem = suite_result
+    if "plan" in stages and paths.uni_checkpoint is not None and not (paths.uni_checkpoint / "best.pt").is_file():
+        errors.append("plan.uni_checkpoint folder has no best.pt: " + str(paths.uni_checkpoint))
     if "plan" in stages:
         if problem:
             errors.append(problem)
@@ -736,7 +771,7 @@ def preflight(cfg, stages, paths, suite_result):
     preflight_packages(stages, cfg, errors)
     plan = cfg["plan"]
     if "plan" in stages and "execute" in stages and "train" not in stages \
-            and not plan["baselines_only"] and plan["models"] is None:
+            and not plan["baselines_only"] and plan["models"] is None and plan["glr_model"] != "uni":
         warnings.append("GLR is planned but the stage 'train' is not requested and plan.models is not set: "
                         "execute will fail unless trained models already exist")
     if plan["baselines_only"] and plan["models"] is not None:

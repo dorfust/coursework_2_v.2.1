@@ -68,7 +68,12 @@ class Transfer:
 class Simulator:
     # network must provide snapshot(tick) -> (adjacency, ranges_km); failure_sampler(seed, u, v, tick, p) -> bool.
     # Defaults: GeometryNetwork(cfg) and traffic.edge_tick_failure.
-    def __init__(self, cfg, records, policy, network=None, failure_sampler=edge_tick_failure):
+    # hol_bypass (diagnostic, default False = strict FIFO head only): when True, every stored packet of a
+    # free node is offered to the router in FIFO order until one of them starts a transfer, so a packet that
+    # waits (router returned None / not permitted) does not hold back the packets queued behind it.
+    def __init__(self, cfg, records, policy, network=None, failure_sampler=edge_tick_failure,
+                 hol_bypass=False):
+        self.hol_bypass = bool(hol_bypass)
         self.cfg = cfg.validate()
         self.records = validate_records(records, cfg)
         self.policy = policy
@@ -211,8 +216,12 @@ class Simulator:
         # and finds its node free.
         # An invalid neighbour, or a not_before_tick that is not an int or lies in the past, raises ValueError.
         # Otherwise the transfer starts now. Exceptions from choose() are not caught: they end Simulator.run.
-        heads = [(self.packets[q[0]].queued_tick, q[0], node)
-                 for node, q in enumerate(self.queues) if q and node not in self.busy]
+        if self.hol_bypass:
+            heads = [(self.packets[pid].queued_tick, pid, node)
+                     for node, q in enumerate(self.queues) if node not in self.busy for pid in q]
+        else:
+            heads = [(self.packets[q[0]].queued_tick, q[0], node)
+                     for node, q in enumerate(self.queues) if q and node not in self.busy]
         for _, packet_id, node in sorted(heads):
             if node in self.busy:
                 continue
@@ -464,5 +473,5 @@ class Simulator:
         return {"summary": summary, "packets": rows, "events": self.events}
 
 
-def simulate(cfg, records, policy, network=None, failure_sampler=edge_tick_failure):
-    return Simulator(cfg, records, policy, network, failure_sampler).run()
+def simulate(cfg, records, policy, network=None, failure_sampler=edge_tick_failure, hol_bypass=False):
+    return Simulator(cfg, records, policy, network, failure_sampler, hol_bypass).run()

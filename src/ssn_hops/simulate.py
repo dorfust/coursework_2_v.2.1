@@ -11,7 +11,7 @@ import re
 from time import perf_counter
 from .config import canonical_json, from_dict, require_supported_model
 from .contacts import build_geometric_plan
-from .policies import POLICY_NAMES, ContactRouting, GLR, HopOracle, SourceDijkstra
+from .policies import GLR_MODES, POLICY_NAMES, ContactRouting, GLR, HopOracle, SourceDijkstra
 from .provenance import file_sha256, provenance, read_json, write_json
 from .sim_config import load_sim_config
 from .simulator import simulate
@@ -70,6 +70,13 @@ def parser():
     run.add_argument("--trace", required=True)
     run.add_argument("--policy", choices=SINGLE_POLICY_NAMES, required=True)
     run.add_argument("--checkpoint-run", help="complete trusted training run; required ONLY for GLR")
+    # The default stays "legacy" so that a hand-typed command behaves as before; the experiment plan
+    # passes its glr_mode explicitly (default h5a). Accepted only together with --policy GLR.
+    run.add_argument("--glr-model", choices=("per_n", "uni"), default="per_n",
+                     help="GLR ONLY; per_n = one trained model per N (--checkpoint-run is its run folder), "
+                          "uni = the size-independent GNN (--checkpoint-run is the folder with best.pt)")
+    run.add_argument("--glr-mode", choices=tuple(GLR_MODES), default="legacy",
+                     help="GLR ONLY; decision rule on top of the trained scores (legacy | h5a)")
     run.add_argument("--tbr-max-nodes", type=positive_cli_budget, default=None,
                      help="native ONLY; independent safety bound (native default 12)")
     run.add_argument("--tbr-max-expansions", type=positive_cli_budget, default=None,
@@ -95,7 +102,7 @@ def parser():
 
 def run_single(cfg, records, policy_name, output, checkout_revision, checkpoint_run=None,
                input_paths=None, *, tbr_max_nodes=None, tbr_max_expansions=None,
-               enum_max_call_expansions=None, enum_max_cell_expansions=None):
+               enum_max_call_expansions=None, enum_max_cell_expansions=None, glr_mode="legacy", glr_model="per_n"):
     """Run one policy on one trace into a NEW output folder and return the summary mapping.
 
     Order: cfg.validate(); the argument rules (the --tbr budgets only for the native policy, the enumeration
@@ -119,6 +126,14 @@ def run_single(cfg, records, policy_name, output, checkout_revision, checkpoint_
     # checkpoint_run is required for GLR and refused for every other policy.
     if (policy_name == "GLR") != (checkpoint_run is not None):
         raise ValueError("--checkpoint-run is required only for GLR")
+    if glr_mode not in GLR_MODES:
+        raise ValueError("unknown GLR mode")
+    if policy_name != "GLR" and glr_mode != "legacy":
+        raise ValueError("--glr-mode is supported only for the GLR policy")
+    if glr_model not in ("per_n", "uni"):
+        raise ValueError("unknown GLR model kind")
+    if policy_name != "GLR" and glr_model != "per_n":
+        raise ValueError("--glr-model is supported only for the GLR policy")
     native_reference = None
     if native:
         # The accepted constructor validates Integral types WITHOUT coercing bad API inputs.
@@ -162,7 +177,23 @@ def run_single(cfg, records, policy_name, output, checkout_revision, checkpoint_
     setup = {"model_load_seconds": None, "contact_plan_build_seconds": None,
              "torch_threads": cfg.torch_threads, "checkpoint": None}
     # The branches below do not include the native policy (built above) and have no final else.
-    if policy_name == "GLR":
+    if policy_name == "GLR" and glr_model == "uni":
+        import torch
+        from .model_uni import (UNI_CHECKPOINT_FILE, UniRowPredictor, check_uni_compatibility, uni_identity,
+                                load_uni_checkpoint)
+        torch.set_num_threads(cfg.torch_threads)
+        load_start = perf_counter()
+        uni_model, uni_meta = load_uni_checkpoint(Path(checkpoint_run) / UNI_CHECKPOINT_FILE)
+        setup["model_load_seconds"] = perf_counter() - load_start
+        check_uni_compatibility(uni_meta, cfg)
+        identity = uni_identity(checkpoint_run)
+        setup["checkpoint"] = {"sha256": identity["checkpoint_sha256"],
+                               "training_config_sha256": identity["training_config_sha256"],
+                               "training_revision": identity["training_revision"], "epoch": identity["epoch"],
+                               "feature_spec": identity["feature_spec"]}
+        policy = GLR(None, cfg.node_count, None, mode_name=glr_mode, **GLR_MODES[glr_mode],
+                     row_predictor=UniRowPredictor(uni_model, cfg.orbit.n, cfg.orbit.planes))
+    elif policy_name == "GLR":
         # CPU is the ONLY supported simulator inference/timing device.
         # torch and the model and training modules are imported only in this branch. torch.set_num_threads and
         # torch.use_deterministic_algorithms are called here and are not set back in this function. The model
@@ -200,7 +231,7 @@ def run_single(cfg, records, policy_name, output, checkout_revision, checkpoint_
                                "feature_spec": training_config.model.feature_spec}
         # GLR passes ranges=None to the predictor in topology-only mode (see policies.GLR).
         policy = GLR(lambda adjacency, ranges: predict_hops(model, adjacency, ranges),
-                     cfg.node_count, training_config.model)
+                     cfg.node_count, training_config.model, mode_name=glr_mode, **GLR_MODES[glr_mode])
     elif policy_name == "TBR_style_hop_oracle":
         policy = HopOracle()
     elif policy_name == "TSR_source_dijkstra":
@@ -286,7 +317,8 @@ def main(argv=None):
                         args.checkpoint_run, [args.config, args.trace],
                         tbr_max_nodes=args.tbr_max_nodes, tbr_max_expansions=args.tbr_max_expansions,
                         enum_max_call_expansions=args.enum_max_call_expansions,
-                        enum_max_cell_expansions=args.enum_max_cell_expansions)
+                        enum_max_cell_expansions=args.enum_max_cell_expansions,
+                        glr_mode=args.glr_mode, glr_model=args.glr_model)
     print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
 
 

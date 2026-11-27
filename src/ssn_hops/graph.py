@@ -47,7 +47,11 @@ def exclusive_two_hop_mask(adjacency):
     """Boolean [N,N] mask of pairs that are two-hop-only: reachable through a common
     neighbour, NOT one-hop neighbours, diagonal False. Contains no 1/0.5 values."""
     array = validate_adjacency(adjacency)
-    two_hop = (array.astype(np.int64) @ array.astype(np.int64)) > 0
+    # float32 BLAS product: an entry is a small integer (a count of common neighbours, at most N-2), exactly
+    # representable in float32 up to 2**24, so "> 0" gives the same mask as the int64 product but ~60x faster
+    # (numpy has no BLAS for integers). The product is exact only while N < 2**24.
+    as_float = array.astype(np.float32)
+    two_hop = (as_float @ as_float) > 0.5
     two_hop &= ~array
     np.fill_diagonal(two_hop, False)
     return two_hop

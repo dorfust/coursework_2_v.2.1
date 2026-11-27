@@ -22,6 +22,18 @@ from .features import delay_features, validate_adjacency, validate_ranges
 # outside this file (single-run registration and plan options).
 POLICY_NAMES = ("GLR", "TBR_style_hop_oracle", "TSR_source_dijkstra", "CGR_contact_plan")
 
+# Named decision rules of GLR.choose (the trained model and its scores are the same in every mode).
+#   legacy - original reconstruction: visited nodes are banned, a packet without candidates waits.
+#   h5a    - visited nodes only get a +1.5 score penalty; only neighbours with a lower score than the
+#            current node are used; without such a neighbour the packet waits 10 ticks (1 s) and then
+#            falls back to the penalised argmin. Chosen on N=132 (see probes/glr_diagnostics) and checked
+#            on N=198..396; it is NOT the plain argmin of the paper.
+GLR_MODES = {
+    "legacy": {},
+    "h5a": {"visited_mode": "soft", "visited_penalty": 1.5, "require_progress": True,
+            "progress_fallback": True, "progress_wait_ticks": 10},
+}
+
 
 # neighbor: next node, exact int in 0..N-1. not_before_tick: departure tick, exact int, >= the current tick.
 # Simulator._schedule: not_before_tick == tick -> the transfer starts if neighbor is in permitted_neighbors,
@@ -144,26 +156,69 @@ class GLR:
     """
     name = "GLR"
 
-    def __init__(self, predictor, n, model_config=None):
+    def __init__(self, predictor, n, model_config=None, *, visited_mode="ban",
+                 require_progress=False, visited_penalty=1.5, progress_fallback=False,
+                 progress_wait_ticks=0, mode_name=None, row_predictor=None):
         # Predictor contract (by feature mode; fixed immutable model/config):
         #   topology-only modes (default, paper-faithful): predictor(A, None)
         #   optional delay extension (not in the paper):    predictor(A, ranges_km)
         # Replacing weights/predictor requires a NEW GLR instance, never cache reuse.
+        # Diagnostic options (defaults reproduce the original behaviour exactly):
+        #   visited_mode "ban"  - visited nodes are excluded from the candidates (original);
+        #                 "none" - visited nodes are ordinary candidates (plain argmin, as in the paper);
+        #                 "soft" - visited nodes stay candidates but their score gets + visited_penalty.
+        #   require_progress - only candidates whose score is below the score of the current node are
+        #                      allowed; when there is none, choose() returns None (the packet waits)
+        #                      unless progress_fallback is set: then all candidates are used again and
+        #                      the visited_mode rule (e.g. the soft penalty) picks among them.
+        #   progress_wait_ticks - with progress_fallback: a packet that has no closer permitted neighbour
+        #                      waits (None) until it has been at the node for this many ticks
+        #                      (context.tick - packet.queued_tick), then uses the fallback.
+        if visited_mode not in ("ban", "none", "soft"):
+            raise ValueError("visited_mode must be 'ban', 'none' or 'soft'")
+        self.visited_mode = visited_mode
+        self.require_progress = bool(require_progress)
+        self.progress_fallback = bool(progress_fallback)
+        integer(progress_wait_ticks, "progress_wait_ticks", 0)
+        self.progress_wait_ticks = progress_wait_ticks
+        self.visited_penalty = float(visited_penalty)
+        self.mode_name = mode_name
+        # row_predictor (size-independent model, model_uni.py): prepare(adjacency) once per topology and
+        # row(state, destination) on demand; then `predictor` is not used and no N x N matrix is built.
+        self.row_predictor = row_predictor
+        self._state = None
+        self._rows = {}
         self.predictor = predictor
         self.n = n
         self.model_config = model_config if model_config is not None else ModelConfig()
         self.model_config.validate()
         self._key = None
         self._scores = None
+        self._checked_raw = None
+        self._checked_tick = None
+        self._checked = None
+        self._checked_bytes = None
         self.inference_count = 0
         self.inference_seconds = 0.0
         self.cache_hits = 0
 
     def choose(self, packet, context):
-        adjacency = validate_adjacency(context.adjacency)
-        if adjacency.shape != (self.n, self.n):
-            raise ValueError("GLR fixed-N adjacency mismatch")
-        candidates = [v for v in context.permitted_neighbors if v not in packet.visited]
+        # The simulator passes one shared adjacency array per tick (RoutingContext: "do not modify"), so the
+        # validation and the byte copy used as cache key are done once per (array object, tick), not per call.
+        raw = context.adjacency
+        if raw is self._checked_raw and context.tick == self._checked_tick:
+            adjacency, adjacency_bytes = self._checked, self._checked_bytes
+        else:
+            adjacency = validate_adjacency(raw)
+            if adjacency.shape != (self.n, self.n):
+                raise ValueError("GLR fixed-N adjacency mismatch")
+            adjacency_bytes = adjacency.tobytes()
+            self._checked_raw, self._checked_tick = raw, context.tick
+            self._checked, self._checked_bytes = adjacency, adjacency_bytes
+        if self.visited_mode == "ban":
+            candidates = [v for v in context.permitted_neighbors if v not in packet.visited]
+        else:
+            candidates = list(context.permitted_neighbors)
         if not candidates:
             return None
         # Cost note: validate() and canonical_json(asdict(...)) run on every call that has candidates,
@@ -177,27 +232,54 @@ class GLR:
             ranges = validate_ranges(context.ranges_km, self.n)
             # delay_features is called only for its validation; the returned array is not used.
             delay_features(adjacency, ranges, self.model_config)
-            key = (adjacency.tobytes(), ranges.tobytes(), config_json)
+            key = (adjacency_bytes, ranges.tobytes(), config_json)
         else:
             # Topology-only (default): the predictor input is binary A (Q derived from A).
             # Ranges are NOT an input, so they are neither validated nor part of the key.
             ranges = None
-            key = (adjacency.tobytes(), config_json)
+            key = (adjacency_bytes, config_json)
         # Availability/packet state are NOT predictor inputs in either mode.
         if key != self._key:
             started = perf_counter()
-            scores = np.asarray(self.predictor(adjacency.copy(), None if ranges is None else ranges.copy()),
-                                dtype=float)
-            self.inference_seconds += perf_counter() - started
-            if scores.shape != (self.n, self.n) or not np.isfinite(scores).all():
-                raise ValueError("GLR predictor must return finite [destination,candidate] scores")
+            if self.row_predictor is None:
+                scores = np.asarray(self.predictor(adjacency.copy(), None if ranges is None else ranges.copy()),
+                                    dtype=float)
+                self.inference_seconds += perf_counter() - started
+                if scores.shape != (self.n, self.n) or not np.isfinite(scores).all():
+                    raise ValueError("GLR predictor must return finite [destination,candidate] scores")
+                self._scores = scores.copy()
+            else:
+                self._state = self.row_predictor.prepare(adjacency)
+                self._rows = {}
+                self.inference_seconds += perf_counter() - started
             self.inference_count += 1
-            self._key, self._scores = key, scores.copy()
+            self._key = key
         else:
             self.cache_hits += 1
         # Finite negative scores allowed; no zero-score unreachable sentinel.
         # Smaller score = better: the neighbour with the smallest (score[destination, v], v) is chosen.
-        neighbor = min(candidates, key=lambda v: (self._scores[packet.destination, v], v))
+        if self.row_predictor is None:
+            row = self._scores[packet.destination]
+        else:
+            row = self._rows.get(packet.destination)
+            if row is None:
+                started = perf_counter()
+                row = np.asarray(self.row_predictor.row(self._state, packet.destination), dtype=float)
+                self.inference_seconds += perf_counter() - started
+                if row.shape != (self.n,) or not np.isfinite(row).all():
+                    raise ValueError("GLR row predictor must return a finite score row")
+                self._rows[packet.destination] = row
+        if self.require_progress:
+            closer = [v for v in candidates if row[v] < row[packet.location]]
+            if closer:
+                candidates = closer
+            elif not self.progress_fallback:
+                return None
+            elif context.tick - packet.queued_tick < self.progress_wait_ticks:
+                return None
+        penalty = self.visited_penalty if self.visited_mode == "soft" else 0.0
+        neighbor = min(candidates,
+                       key=lambda v: (row[v] + (penalty if v in packet.visited else 0.0), v))
         return Decision(neighbor, context.tick)
 
     def stats(self):
@@ -208,12 +290,24 @@ class GLR:
             boundary = ("one last binary A + complete model config (topology-only; ranges are not a predictor "
                         "input and do not enter the key); fixed predictor/weights per instance; only with "
                         "unvisited permitted candidates; cache hits amortize inference across ticks with unchanged A")
+        uni = self.row_predictor is not None
         return {"inference_count": self.inference_count, "inference_seconds": self.inference_seconds,
                 "inference_seconds_per_call": self.inference_seconds / self.inference_count if self.inference_count else None,
-                "cache_hits": self.cache_hits, "feature_spec": self.model_config.feature_spec,
-                "feature_role": self.model_config.feature_role,
+                "cache_hits": self.cache_hits,
+                "feature_spec": self.row_predictor.feature_spec if uni else self.model_config.feature_spec,
+                "feature_role": ("size-independent GNN (extension, not the paper's architecture)" if uni
+                                 else self.model_config.feature_role),
                 "cache_boundary": boundary,
-                "unreachable_behavior": "no reachability oracle; no candidate waits, including all-neighbors-visited"}
+                "model_kind": "universal_row_predictor" if self.row_predictor is not None else "per_n_matrix",
+                "glr_mode": self.mode_name if self.mode_name is not None else "custom",
+                "glr_rule": {"visited_mode": self.visited_mode, "visited_penalty": self.visited_penalty,
+                             "require_progress": self.require_progress,
+                             "progress_fallback": self.progress_fallback,
+                             "progress_wait_ticks": self.progress_wait_ticks},
+                "unreachable_behavior": ("no reachability oracle; no candidate waits, including all-neighbors-visited"
+                                         if self.visited_mode == "ban" else
+                                         "no reachability oracle; visited nodes are not banned (see glr_rule); "
+                                         "no permitted neighbour waits")}
 
 
 def source_dijkstra(source, destination, size_bytes, context):

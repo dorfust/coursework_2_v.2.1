@@ -513,6 +513,14 @@ def _verify_cell(plan, cell, scenario, model_records):
                     "feature_spec": model["feature_spec"]}
         if checkpoint != expected or result["policy_details"].get("feature_spec") != model["feature_spec"]:
             raise ValueError("GLR checkpoint/input identity differs from preflight")
+        # Plans written before glr_mode existed have no body key and ran the original rule.
+        planned_mode = plan["body"].get("glr_mode", "legacy")
+        if result["policy_details"].get("glr_mode", "legacy") != planned_mode:
+            raise ValueError("GLR decision rule differs from the planned glr_mode")
+        planned_kind = ("universal_row_predictor" if plan["body"].get("glr_model", "per_n") == "uni"
+                        else "per_n_matrix")
+        if result["policy_details"].get("model_kind", "per_n_matrix") != planned_kind:
+            raise ValueError("GLR model kind differs from the planned glr_model")
     elif checkpoint is not None:
         raise ValueError("baseline claims a GLR checkpoint")
     packets = read(output / "packets.json")
@@ -558,6 +566,18 @@ def verify_models(plan):
     preflight = read(root / "model_preflight.json")
     if preflight["plan_sha256"] != plan["sha256"] or set(preflight["models"]) != set(plan["body"]["models"]):
         raise ValueError("model preflight plan/mapping mismatch")
+    if plan["body"].get("glr_model", "per_n") == "uni":
+        from .model_uni import uni_identity
+        planned = plan["body"]["uni_model"]
+        now = uni_identity(planned["run"])
+        if now != planned:
+            raise ValueError("universal checkpoint changed since planning")
+        for n, model in preflight["models"].items():
+            if (model["run"] != planned["run"] or model["checkpoint_sha256"] != planned["checkpoint_sha256"]
+                    or model["training_config_sha256"] != planned["training_config_sha256"]
+                    or model["feature_spec"] != planned["feature_spec"]):
+                raise ValueError("universal model identity differs from preflight")
+        return preflight["models"]
     from .experiments import check_model
     for n, model in preflight["models"].items():
         item = plan["body"]["models"][n]
