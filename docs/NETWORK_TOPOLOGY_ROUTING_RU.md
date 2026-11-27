@@ -228,7 +228,7 @@ $$c_{ab}=\begin{cases}\lVert\mathbf r_a-\mathbf r_b\rVert^2, & \lVert\mathbf r_a
 
 **Стороны портов.** Для каждого межплоскостного ребра $i\to j$ хранится знак (+1 или −1):
 
-$$\sigma_{ij}=\operatorname{sign}\big((\mathbf r_j-\mathbf r_i)\cdot \mathbf n_{p(i)}\big),\qquad \mathbf n_p = \frac{\mathbf r_{p,0}\times\mathbf r_{p,1}}{\lVert\mathbf r_{p,0}\times\mathbf r_{p,1}\rVert}.$$
+$$\sigma_{ij}=\mathrm{sign}\big((\mathbf r_j-\mathbf r_i)\cdot \mathbf n_{p(i)}\big),\qquad \mathbf n_p = \frac{\mathbf r_{p,0}\times\mathbf r_{p,1}}{\lVert\mathbf r_{p,0}\times\mathbf r_{p,1}\rVert}.$$
 
 $\mathbf n_p$ — нормаль к орбитальной плоскости. Знак показывает, с какой стороны («слева» или
 «справа») от орбиты спутника $i$ находится его партнёр. Когда спутник пересекает линию
@@ -579,7 +579,7 @@ TTL = `ttl_s` = 300 с = 3000 тиков от момента создания п
 - $\ell$ — текущий узел пакета (`packet.location`), $d$ — узел назначения, $\mathcal P$ — множество
   допустимых соседей (4.4), $\mathcal V$ — множество уже посещённых пакетом узлов (`packet.visited`,
   в нём изначально только источник);
-- $G^{(k)}$ — граф текущего тика, $\operatorname{dist}_G(v,d)$ — число хопов кратчайшего пути.
+- $G^{(k)}$ — граф текущего тика, $\mathrm{dist}_G(v,d)$ — число хопов кратчайшего пути.
 
 В основной серии четыре маршрутизатора (`POLICY_NAMES`).
 
@@ -628,7 +628,7 @@ GCN нет. Распространение идёт по исходному би
 
 Выходы ветвей склеиваются и пропускаются через MLP:
 
-$$S=\operatorname{Linear}_{64\to M}\Big(\mathrm{ReLU}\big(\operatorname{Linear}_{64\to 64}([H_{\text{low}}\thinspace |\thinspace H_{\text{high}}])\big)\Big)\in\mathbb R^{M\times M}.$$
+$$S=\mathrm{Linear}_{64\to M}\Big(\mathrm{ReLU}\big(\mathrm{Linear}_{64\to 64}([H_{\text{low}}\thinspace |\thinspace H_{\text{high}}])\big)\Big)\in\mathbb R^{M\times M}.$$
 
 Строка $S_{d,\cdot}$ — эмбеддинг узла $d$, переведённый в $M$ выходных координат. Элемент $S_{dv}$ —
 оценка числа хопов от кандидата $v$ до назначения $d$. Размерность выхода привязана к $M$ и
@@ -713,14 +713,14 @@ $$v^{\ast}=\arg\min_{v\in C}\ \Big(S_{dv}+1{,}5\cdot[v\in\mathcal V],\ v\Big).$$
 
 **Алгоритм.**
 
-1. Поиском в ширину от **назначения** считается $\operatorname{dist}_{G^{(k)}}(v,d)$ для всех $v$
+1. Поиском в ширину от **назначения** считается $\mathrm{dist}_{G^{(k)}}(v,d)$ для всех $v$
    (граф неориентированный). Шлюзы, кроме самого назначения, не расширяются (нетранзитные).
    Недостижимые вершины: $-1$.
 2. Кандидаты: допустимые соседи, из которых назначение достижимо:
-   $C=\lbrace v\in\mathcal P:\ \operatorname{dist}(v,d)\ge0\rbrace $.
+   $C=\lbrace v\in\mathcal P:\ \mathrm{dist}(v,d)\ge0\rbrace $.
 3. Выбор:
 
-$$v^{\ast}=\arg\min_{v\in C}\ \big(\operatorname{dist}(v,d),\ v\big).$$
+$$v^{\ast}=\arg\min_{v\in C}\ \big(\mathrm{dist}(v,d),\ v\big).$$
 
 Если $C=\varnothing$ → `None` (ждать).
 
