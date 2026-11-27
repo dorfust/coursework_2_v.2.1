@@ -109,7 +109,7 @@ $$\Omega_p = \frac{2\pi p}{P} + \Omega_0 \pmod{2\pi}.$$
 
 **Начальная фаза плоскости** (фазировка Уокера, параметр $F$ = `walker_f`, по умолчанию 1):
 
-$$\varphi_p = \frac{2\pi F p}{N} + \varphi_0 \thickspace (+\thickspace \delta_p).$$
+$$\varphi_p = \frac{2\pi F p}{N} + \varphi_0 \ (+\ \delta_p).$$
 
 Слагаемое $\delta_p$ добавляется только в режиме `phase_mode = "independent_plane_offsets"`.
 Это независимые случайные смещения каждой плоскости. Режим `"walker"`, который стоит в
@@ -121,7 +121,7 @@ $$\varphi_p = \frac{2\pi F p}{N} + \varphi_0 \thickspace (+\thickspace \delta_p)
 
 **Аргумент широты спутника $j$ в момент $t$:**
 
-$$u_j(t) = \frac{2\pi s}{K} + \varphi_p + \omega\thinspace (t - t_0) \pmod{2\pi}.$$
+$$u_j(t) = \frac{2\pi s}{K} + \varphi_p + \omega\ (t - t_0) \pmod{2\pi}.$$
 
 **Декартовы координаты в ECI** (км):
 
@@ -155,9 +155,9 @@ $2\pi/P$. Относительные сдвиги фаз между плоско
 Исходная реконструкция. Два спутника связаны, если они ближе `range_km` (3500 км) и (только при `orbit.earth_los = true`, по умолчанию) Земля не
 перекрывает отрезок между ними:
 
-$$A_{ij} = \big[\thinspace \lVert\mathbf r_i - \mathbf r_j\rVert \le 3500\thinspace \big]\ \wedge\ \big[\thinspace \lVert \mathbf r_i + t^{\ast}(\mathbf r_j-\mathbf r_i)\rVert \ge R_E\thinspace \big],$$
+$$A_{ij} = \big[\ \lVert\mathbf r_i - \mathbf r_j\rVert \le 3500\ \big]\ \wedge\ \big[\ \lVert \mathbf r_i + t^{\ast}(\mathbf r_j-\mathbf r_i)\rVert \ge R_E\ \big],$$
 
-$$t^{\ast} = \mathrm{clip}\negthinspace \left(-\frac{\mathbf r_i\cdot(\mathbf r_j-\mathbf r_i)}{\lVert\mathbf r_j-\mathbf r_i\rVert^2},\thinspace 0,\thinspace 1\right).$$
+$$t^{\ast} = \mathrm{clip}\left(-\frac{\mathbf r_i\cdot(\mathbf r_j-\mathbf r_i)}{\lVert\mathbf r_j-\mathbf r_i\rVert^2},\ 0,\ 1\right).$$
 
 Здесь $t^{\ast}$ — параметр ближайшей к центру Земли точки отрезка $[\mathbf r_i,\mathbf r_j]$. Связь есть,
 если эта точка не ближе к центру, чем радиус Земли. Касательная к сфере считается видимой.
@@ -188,7 +188,7 @@ $$t^{\ast} = \mathrm{clip}\negthinspace \left(-\frac{\mathbf r_i\cdot(\mathbf r_
 4. Номер используемого сдвига зависит от времени (**хэндовер**, см. 3.2):
 
 $$\text{step}=\Big\lfloor \frac{t}{\Delta_{\text{reconf}}}\Big\rfloor,\quad
-\text{turns}_p=\Big\lfloor\frac{\text{step}}{P}\Big\rfloor+\big[\thinspace (\text{step}\bmod P) \gt  p\thinspace \big],\quad
+\text{turns}_p=\Big\lfloor\frac{\text{step}}{P}\Big\rfloor+\big[\ (\text{step}\bmod P) \gt  p\ \big],\quad
 k_p = \text{shifts}_p\big[\text{turns}_p \bmod |\text{shifts}_p|\big].$$
 
 Здесь $\Delta_{\text{reconf}}$ = `isl_reconfig_s` (300 с). Плоскость $p$ переходит на следующий
@@ -223,7 +223,7 @@ $$c_{ab}=\begin{cases}\lVert\mathbf r_a-\mathbf r_b\rVert^2, & \lVert\mathbf r_a
    индексу (стабильная сортировка). Пара берётся, если ни $a$, ни $b$ ещё не заняты. Так
    продолжается, пока не будут разобраны все $K$ слотов.
 3. Каждый спутник получает по одной связи «вперёд» (в плоскость $p+1$) и одной «назад»
-   (в плоскость $p-1$). Всего рёбер $N$ (внутри плоскости) $+\thinspace N$ (между плоскостями) $=2N$.
+   (в плоскость $p-1$). Всего рёбер $N$ (внутри плоскости) $+\ N$ (между плоскостями) $=2N$.
    Для N = 132 это 264 ребра (измерено).
 
 **Стороны портов.** Для каждого межплоскостного ребра $i\to j$ хранится знак (+1 или −1):
@@ -247,7 +247,7 @@ $|\text{lat}|\le 65^\circ$. Для $k=0,\dots,G-1$:
 $$z_k=-z_{\max}+2z_{\max}\frac{k+\tfrac12}{G},\quad z_{\max}=\sin65^\circ,\quad
 \theta_k=\pi(1+\sqrt5)\Big(k+\tfrac12\Big)+\rho,$$
 
-$$\hat{\mathbf g}_k=\Big(\sqrt{1-z_k^2}\cos\theta_k,\ \sqrt{1-z_k^2}\sin\theta_k,\ z_k\Big),\qquad \mathbf g_k = R_E\thinspace \hat{\mathbf g}_k.$$
+$$\hat{\mathbf g}_k=\Big(\sqrt{1-z_k^2}\cos\theta_k,\ \sqrt{1-z_k^2}\sin\theta_k,\ z_k\Big),\qquad \mathbf g_k = R_E\ \hat{\mathbf g}_k.$$
 
 Здесь $\rho\sim U(0,2\pi)$ — единственная случайная величина, одна на все шлюзы, из
 `default_rng(gateway_seed)`. Земля не вращается, поэтому шлюзы стоят в ECI на месте. Маски
@@ -258,7 +258,7 @@ $$\hat{\mathbf g}_k=\Big(\sqrt{1-z_k^2}\cos\theta_k,\ \sqrt{1-z_k^2}\sin\theta_k
 
 Шлюз $g$ видит спутник $j$, если угол места не меньше порога $\varepsilon_{\min}$ (25°):
 
-$$\sin\varepsilon_{gj}=\frac{(\mathbf r_j-\mathbf g)\cdot\hat{\mathbf g}}{\lVert\mathbf r_j-\mathbf g\rVert},\qquad A_{N+g,\thinspace j}=\big[\thinspace \varepsilon_{gj}\ge\varepsilon_{\min}\thinspace \big].$$
+$$\sin\varepsilon_{gj}=\frac{(\mathbf r_j-\mathbf g)\cdot\hat{\mathbf g}}{\lVert\mathbf r_j-\mathbf g\rVert},\qquad A_{N+g,\ j}=\big[\ \varepsilon_{gj}\ge\varepsilon_{\min}\ \big].$$
 
 Это ребро шлюз–спутник. Ограничений по дальности или числу связей нет. Один шлюз может видеть
 несколько спутников, один спутник — несколько шлюзов.
@@ -469,7 +469,7 @@ $s\sim U\lbrace 0..N-1\rbrace $, $d\sim U(\lbrace 0..N-1\rbrace \setminus\lbrace
 
 Для узла $v$ и пакета $\pi$ формируется **множество допустимых соседей** $\mathcal P$:
 
-$$\mathcal P=\lbrace \thinspace w:\ A^{(k)}_{vw}=1,\ w\notin \text{busy},\ \text{used}_w+\text{reserved}_w+\text{size}\le\text{buffer}\thinspace \rbrace .$$
+$$\mathcal P=\lbrace \ w:\ A^{(k)}_{vw}=1,\ w\notin \text{busy},\ \text{used}_w+\text{reserved}_w+\text{size}\le\text{buffer}\ \rbrace .$$
 
 Затем накладывается правило терминальных шлюзов. Если назначение — шлюз, оставляются спутники
 и сам шлюз-назначение. Если назначение — спутник, оставляются только спутники. Чужие шлюзы
@@ -503,7 +503,7 @@ $$\mathcal P=\lbrace \thinspace w:\ A^{(k)}_{vw}=1,\ w\notin \text{busy},\ \text
 
 Длительность хопа в тиках:
 
-$$\sigma = \max\negthinspace \Big(1,\ \Big\lceil \frac{1}{\Delta t}\Big(\frac{B}{\rho}+\frac{d}{c}\Big)-10^{-12}\Big\rceil\Big).$$
+$$\sigma = \max\Big(1,\ \Big\lceil \frac{1}{\Delta t}\Big(\frac{B}{\rho}+\frac{d}{c}\Big)-10^{-12}\Big\rceil\Big).$$
 
 Здесь:
 
@@ -611,7 +611,7 @@ $$Q_{ij}=\begin{cases}1,& A_{ij}=1\ (\text{сосед}),\cr  0{,}5,& A_{ij}=0,\ 
 Строка $i$ матрицы $A$ — признаковый вектор узла $i$ длины $M$. Две ветви получают разные входы:
 
 - **низкая ветвь:** $X_{\text{low}}=A$ (размер $M\times M$);
-- **высокая ветвь:** $X_{\text{high}}=[A\thinspace |\thinspace Q]$ (размер $M\times 2M$).
+- **высокая ветвь:** $X_{\text{high}}=[A\ |\ Q]$ (размер $M\times 2M$).
 
 Необязательное расширение «delay» (не из статьи) добавляет канал $D_{ij}=\dfrac{d_{ij}/c}{0{,}01}$
 на рёбрах. В конфигурациях проекта по умолчанию не используется. С шлюзами оно запрещено.
@@ -620,7 +620,7 @@ $$Q_{ij}=\begin{cases}1,& A_{ij}=1\ (\text{сосед}),\cr  0{,}5,& A_{ij}=0,\ 
 
 Каждая ветвь — два слоя GCN (`GCNConv`, нормализация Кипфа–Веллинга) с ReLU:
 
-$$H^{(1)}=\mathrm{ReLU}\big(\hat A\thinspace X\thinspace W_1\big),\qquad H^{(2)}=\mathrm{ReLU}\big(\hat A\thinspace H^{(1)}W_2\big),\qquad \hat A=\tilde D^{-1/2}(A+I)\tilde D^{-1/2},$$
+$$H^{(1)}=\mathrm{ReLU}\big(\hat A\ X\ W_1\big),\qquad H^{(2)}=\mathrm{ReLU}\big(\hat A\ H^{(1)}W_2\big),\qquad \hat A=\tilde D^{-1/2}(A+I)\tilde D^{-1/2},$$
 
 где $\tilde D$ — диагональная матрица степеней $A+I$. Ширина слоя `gcn_width` = 32, смещений в
 GCN нет. Распространение идёт по исходному бинарному $A$, а двухшаговая информация $Q$ входит только
@@ -628,7 +628,7 @@ GCN нет. Распространение идёт по исходному би
 
 Выходы ветвей склеиваются и пропускаются через MLP:
 
-$$S=\mathrm{Linear}_{64\to M}\Big(\mathrm{ReLU}\big(\mathrm{Linear}_{64\to 64}([H_{\text{low}}\thinspace |\thinspace H_{\text{high}}])\big)\Big)\in\mathbb R^{M\times M}.$$
+$$S=\mathrm{Linear}_{64\to M}\Big(\mathrm{ReLU}\big(\mathrm{Linear}_{64\to 64}([H_{\text{low}}\ |\ H_{\text{high}}])\big)\Big)\in\mathbb R^{M\times M}.$$
 
 Строка $S_{d,\cdot}$ — эмбеддинг узла $d$, переведённый в $M$ выходных координат. Элемент $S_{dv}$ —
 оценка числа хопов от кандидата $v$ до назначения $d$. Размерность выхода привязана к $M$ и
@@ -639,7 +639,7 @@ $$S=\mathrm{Linear}_{64\to M}\Big(\mathrm{ReLU}\big(\mathrm{Linear}_{64\to 64}([
 
 Функция потерь — маскированная MSE и неквадратичная L2-норма параметров:
 
-$$\mathcal L=\frac{1}{|\mathcal M|}\sum_{(d,v)\in\mathcal M}\big(S_{dv}-H^{\ast}_{dv}\big)^2+\beta\thinspace \lVert\theta\rVert_2,\qquad \beta=10^{-5}.$$
+$$\mathcal L=\frac{1}{|\mathcal M|}\sum_{(d,v)\in\mathcal M}\big(S_{dv}-H^{\ast}_{dv}\big)^2+\beta\ \lVert\theta\rVert_2,\qquad \beta=10^{-5}.$$
 
 Оптимизатор Adam (lr = $10^{-3}$, $\beta_{1,2}=0{,}9;0{,}999$), батч — 4 снимка, до 100 эпох
 (в `suite_paper_scope` 300), ранняя остановка по валидационной MSE с терпением 15 эпох.
@@ -658,7 +658,7 @@ $A$: пока граф не изменился, повторный вызов н
 
 **Режим `legacy`** — исходная реконструкция:
 
-$$C=\mathcal P\setminus\mathcal V,\qquad v^{\ast}=\arg\min_{v\in C}\ (S_{dv},\thinspace v).$$
+$$C=\mathcal P\setminus\mathcal V,\qquad v^{\ast}=\arg\min_{v\in C}\ (S_{dv},\ v).$$
 
 Посещённые узлы запрещены. Если кандидатов нет, пакет ждёт.
 
@@ -693,7 +693,7 @@ $$v^{\ast}=\arg\min_{v\in C}\ \Big(S_{dv}+1{,}5\cdot[v\in\mathcal V],\ v\Big).$$
 - две GCN-ветви: на $A$ и на $A$ плюс двухшаговые рёбра с весом 0,5; у `GCNConv` смещение (bias)
   по умолчанию включено (в отличие от per-N модели с `gcn_bias=false`);
 - оценка пары (шлюз-назначение $d$, спутник $v$):
-  $\mathrm{MLP}\big(W_dh_d+W_vh_v+W_r\thinspace \mathrm{rel}+W_g\thinspace g\big)$, где $\mathrm{rel}$ — расстояния
+  $\mathrm{MLP}\big(W_dh_d+W_vh_v+W_r\ \mathrm{rel}+W_g\ g\big)$, где $\mathrm{rel}$ — расстояния
   между плоскостями и слотами на решётке, соседство и т. д.;
 - нужна только строка назначения: вывод за один проход GCN и $O(N)$ оценок на назначение.
 
@@ -790,7 +790,7 @@ $k\lt \approx 86$, то есть всегда для реальных длин �
 
 **Раннее прибытие по ребру** при готовности отправителя в тик $\tau$:
 
-$$a_{uv}(\tau)=\min\Big\lbrace \thinspace \delta+\sigma_{uv}(\delta)\ :\ \delta\ge\tau,\ \delta\in[s,e)\ \text{для контакта},\ \delta+\sigma_{uv}(\delta)\le\min(e,T)\Big\rbrace .$$
+$$a_{uv}(\tau)=\min\Big\lbrace \ \delta+\sigma_{uv}(\delta)\ :\ \delta\ge\tau,\ \delta\in[s,e)\ \text{для контакта},\ \delta+\sigma_{uv}(\delta)\le\min(e,T)\Big\rbrace .$$
 
 Среди равных прибытий выигрывает более раннее отправление: лексикографический минимум
 $(\text{прибытие},\text{отправление})$. Свойство FIFO выполняется, поэтому метод Дейкстры корректен
